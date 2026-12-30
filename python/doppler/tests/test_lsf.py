@@ -146,3 +146,38 @@ def test_gausshermitelsf_array_anyarray():
     any1 = lsf.anyarray(np.array([500.0, 1000.5, 1500.0]), xtype='pixels', order=0)
     assert np.all(np.isfinite(any1))
     assert any1.shape[0] == 3
+
+
+def _lorentz_bin_reference(x, area, center, gamma, binsize=1.0):
+    """Analytic pixel-integrated Lorentzian, using the standard-library atan."""
+    return np.array([area * (math.atan((xx + 0.5 * binsize - center) / gamma)
+                             - math.atan((xx - 0.5 * binsize - center) / gamma)) / math.pi
+                     for xx in x])
+
+
+@pytest.mark.parametrize('wproftype', [2, 4])
+def test_lorentzian_wings_match_analytic_integral(wproftype):
+    """Wproftype 2 (Lorentzian) and 4 (1/r^2) wings.
+
+    These branches used np.atan, which exists only in numpy >= 2, so on
+    numpy 1.x (the SDSS production environment) any LSF with a Lorentzian
+    wing raised AttributeError.
+    """
+    x = np.arange(-15.0, 16.0) + 500.0
+    area, center, gamma = 0.08, 500.3, 1.5
+    if wproftype == 4:
+        gamma = 1.0
+        par = np.tile([area, center], (len(x), 1))
+    else:
+        par = np.tile([area, center, gamma], (len(x), 1))
+    y = dlsf.ghwingsbin(x, par, 1.0, wproftype)
+    ref = _lorentz_bin_reference(x, area, center, gamma)
+    np.testing.assert_allclose(y, ref, rtol=1e-12, atol=1e-15)
+
+
+def test_lsf_module_uses_no_numpy2_only_functions():
+    """np.atan/np.acos/... are numpy >= 2 aliases; use np.arctan etc. for numpy 1.x."""
+    import re
+    src = open(dlsf.__file__).read()
+    bad = re.findall(r'np\.(atan2?|asin|acos|asinh|acosh|atanh|pow|concat)\(', src)
+    assert not bad, f'numpy>=2-only functions used: {sorted(set(bad))}'

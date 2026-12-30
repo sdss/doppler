@@ -473,6 +473,54 @@ def ccorrelate(x, y, lag, yerr=None, covariance=False, double=None, nomean=False
     return cross
 
 
+def fitccfpeak(lag,ccf,ccferr,estimates,perror,bounds):
+    """
+    Fit a cross-correlation peak with a Gaussian plus a constant.
+
+    If the least-squares fit does not converge, then the initial estimates
+    and their uncertainties are returned.  One bad fit then doesn't stop the
+    RV measurement of the whole spectrum.
+
+    Parameters
+    ----------
+    lag : numpy array
+       Lags of the cross-correlation function, in pixels.
+    ccf : numpy array
+       Cross-correlation function.
+    ccferr : numpy array
+       Uncertainty in the cross-correlation function.
+    estimates : list or numpy array
+       Initial estimates: [height, center, sigma, constant].  The center
+       and sigma are in pixels.
+    perror : list or numpy array
+       Uncertainties in the initial estimates, returned if the fit fails.
+    bounds : tuple
+       Lower and upper bounds of the four parameters.
+
+    Returns
+    -------
+    pars : numpy array
+       Best-fit parameters, or the initial estimates if the fit failed.
+    perror : numpy array
+       Uncertainties in the parameters.
+
+    Examples
+    --------
+
+    pars,perror = fitccfpeak(lag,ccf,ccferr,estimates,perror,(lbounds,ubounds))
+
+    """
+    try:
+        pars, cov = dln.gaussfit(lag,ccf,estimates,ccferr,bounds=bounds)
+    except RuntimeError as e:
+        # curve_fit() raises RuntimeError only when it does not converge.
+        # Other errors, e.g. ValueError for NaNs, are real problems and
+        # are not caught.
+        warnings.warn('CCF peak fit did not converge, using the initial estimates: '+str(e))
+        return np.array(estimates,dtype=float), np.array(perror,dtype=float)
+    return pars, np.sqrt(np.diag(cov))
+
+
 def specxcorr(wave=None,tempspec=None,obsspec=None,obserr=None,maxlag=[-200,200],gfilt=0,errccf=False,prior=None,plot=False):
     """This measures the radial velocity of a spectrum vs. a template using cross-correlation.
 
@@ -653,8 +701,11 @@ def specxcorr(wave=None,tempspec=None,obsspec=None,obserr=None,maxlag=[-200,200]
     estimates0 = [ccf_diff[best_shiftind0], best_xshift0, 4.0, 0.0]
     lbounds0 = [1e-6, np.min(lag), 0.1, -np.inf]
     ubounds0 =  [np.inf, np.max(lag), np.max(lag)-np.min(lag), np.inf]
-    pars0, cov0 = dln.gaussfit(lag,ccf_diff,estimates0,ccferr,bounds=(lbounds0,ubounds0))
-    perror0 = np.sqrt(np.diag(cov0))
+    # If a fit does not converge, then the values from the previous step are used.
+    # If this first one fails, start with the CCF peak and an uncertainty in the
+    # center equal to the width of the peak.
+    perror_init = [estimates0[0], estimates0[2], estimates0[2], np.max(np.abs(ccf_diff))]
+    pars0, perror0 = fitccfpeak(lag,ccf_diff,ccferr,estimates0,perror_init,(lbounds0,ubounds0))
 
     # Fit the width
     #  keep height, center and constant constrained
@@ -664,9 +715,9 @@ def specxcorr(wave=None,tempspec=None,obsspec=None,obserr=None,maxlag=[-200,200]
     ubounds1 =  [1.5*estimates1[0], best_xshift+4, 1.5*estimates1[2], dln.gt(np.max(ccf_diff)*0.5,estimates1[3]+0.1) ]
     lo1 = np.int(dln.gt(np.floor(best_shiftind-dln.gt(estimates1[2]*2,5)),0))
     hi1 = np.int(dln.lt(np.ceil(best_shiftind+dln.gt(estimates1[2]*2,5)),len(lag)))
-    pars1, cov1 = dln.gaussfit(lag[lo1:hi1],ccf_diff[lo1:hi1],estimates1,ccferr[lo1:hi1],bounds=(lbounds1,ubounds1))
+    pars1, perror1 = fitccfpeak(lag[lo1:hi1],ccf_diff[lo1:hi1],ccferr[lo1:hi1],
+                               estimates1,perror0,(lbounds1,ubounds1))
     yfit1 = dln.gaussian(lag[lo1:hi1],*pars1)
-    perror1 = np.sqrt(np.diag(cov1))
     
     # Refit and let constant vary more, keep width constrained
     estimates2 = pars1
@@ -678,9 +729,9 @@ def specxcorr(wave=None,tempspec=None,obsspec=None,obserr=None,maxlag=[-200,200]
                 1.5*estimates2[2], dln.gt(np.max(ccf_diff)*0.5,estimates2[3]+0.1) ]
     lo2 = np.int(dln.gt(np.floor( best_shiftind-dln.gt(estimates2[2]*2,5)),0))
     hi2 = np.int(dln.lt(np.ceil( best_shiftind+dln.gt(estimates2[2]*2,5)),len(lag)))
-    pars2, cov2 = dln.gaussfit(lag[lo2:hi2],ccf_diff[lo2:hi2],estimates2,ccferr[lo2:hi2],bounds=(lbounds2,ubounds2))
+    pars2, perror2 = fitccfpeak(lag[lo2:hi2],ccf_diff[lo2:hi2],ccferr[lo2:hi2],
+                               estimates2,perror1,(lbounds2,ubounds2))
     yfit2 = dln.gaussian(lag[lo2:hi2],*pars2)    
-    perror2 = np.sqrt(np.diag(cov2))
     
     # Refit with even narrower range
     estimates3 = pars2
@@ -692,17 +743,17 @@ def specxcorr(wave=None,tempspec=None,obsspec=None,obserr=None,maxlag=[-200,200]
                 1.5*estimates3[2], dln.gt(np.max(ccf_diff)*0.5,estimates3[3]+0.1) ]    
     lo3 = np.int(dln.gt(np.floor(best_shiftind-dln.gt(estimates3[2]*2,5)),0))
     hi3 = np.int(dln.lt(np.ceil(best_shiftind+dln.gt(estimates3[2]*2,5)),len(lag)))
-    pars3, cov3 = dln.gaussfit(lag[lo3:hi3],ccf_diff[lo3:hi3],estimates3,ccferr[lo3:hi3],bounds=(lbounds3,ubounds3))
+    pars3, perror3 = fitccfpeak(lag[lo3:hi3],ccf_diff[lo3:hi3],ccferr[lo3:hi3],
+                               estimates3,perror2,(lbounds3,ubounds3))
     yfit3 = dln.gaussian(lag[lo3:hi3],*pars3)    
-    perror3 = np.sqrt(np.diag(cov3))
 
     # This seems to fix high shift/sigma errors
     if (perror3[0]>10) | (perror3[1]>10):
         dlbounds3 = [0.5*estimates3[0], -10+pars3[1], 0.01, dln.lt(np.min(ccf_diff),dln.lt(0,estimates3[3]-0.1)) ]
         dubounds3 = [1.5*estimates3[0], 10+pars3[1], 2*pars3[2], dln.gt(np.max(ccf_diff)*0.5,estimates3[3]+0.1) ]
-        dpars3, dcov3 = dln.gaussfit(lag[lo3:hi3],ccf_diff[lo3:hi3],pars3,ccferr[lo3:hi3],bounds=(dlbounds3,dubounds3))
+        dpars3, perror3 = fitccfpeak(lag[lo3:hi3],ccf_diff[lo3:hi3],ccferr[lo3:hi3],
+                                     pars3,perror3,(dlbounds3,dubounds3))
         dyfit3 = dln.gaussian(lag[lo3:hi3],*pars3)    
-        perror3 = np.sqrt(np.diag(dcov3))
 
     # Final parameters
     pars = pars3

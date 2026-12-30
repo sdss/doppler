@@ -710,7 +710,10 @@ def load_models():
 
     """    
     datadir = utils.datadir()
-    files = glob(datadir+'cannongrid*.pkl')
+    # Sort the files, because glob() returns them in disk order.  Where the
+    # grids overlap, the first model that covers the parameters is used, so the
+    # results would otherwise depend on the installation.
+    files = sorted(glob(datadir+'cannongrid*.pkl'))
     nfiles = len(files)
     if nfiles==0:
         raise Exception("No Cannon model files in "+datadir)

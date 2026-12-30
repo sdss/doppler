@@ -408,7 +408,7 @@ def ghwingsbin(x,par,binsize=1.0,Wproftype=1):
         w2 = ( x+0.5*binsize - par[:,1])/par[:,2]
         sqr2 = np.sqrt(2)  # some sqrt constants
 
-        y = par[:,0]*(np.atan(w2) - np.atan(w1))/np.pi
+        y = par[:,0]*(np.arctan(w2) - np.arctan(w1))/np.pi
         return y
 
     # 3. Exponential
@@ -465,7 +465,7 @@ def ghwingsbin(x,par,binsize=1.0,Wproftype=1):
         w2 = ( x+0.5*binsize - par[:,1])
         sqr2 = np.sqrt(2)  # some sqrt constants
         
-        y = par[:,0]*(np.atan(w2) - np.atan(w1))/np.pi
+        y = par[:,0]*(np.arctan(w2) - np.arctan(w1))/np.pi
         return y
 
 
